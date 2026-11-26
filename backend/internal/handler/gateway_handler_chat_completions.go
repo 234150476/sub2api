@@ -398,6 +398,11 @@ func (h *GatewayHandler) ChatCompletions(c *gin.Context) {
 			continue
 		}
 
+		// Fake First Event: Forward 前写入空开头包，让下游立即收到首个 data 行
+		if reqStream && account.FakeFirstEventEnabled() && !streamStarted {
+			writeFakeFirstChatChunks(c, reqModel)
+			streamStarted = true
+		}
 		// 5. Forward request
 		writerSizeBeforeForward := c.Writer.Size()
 		// 渠道模型映射只作用于本次账号尝试：池请求按选中平台的渠道映射（attempt
