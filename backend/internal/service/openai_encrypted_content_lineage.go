@@ -33,12 +33,10 @@ func openAIEncryptedContentDigest(encrypted string) string {
 // sanitizeEncryptedReasoningInputItem 能处理的类型对称；其他类型即使携带
 // encrypted_content 也不收摘要，避免记入永远剥不掉的摘要后每轮空转解码。
 func openAIEncryptedLineageItemType(itemType string) bool {
-	switch strings.TrimSpace(itemType) {
-	case "reasoning", "compaction", "compaction_summary":
-		return true
-	default:
-		return false
-	}
+	// sanitizeOpenAIEncryptedContentInputItem strips encrypted_content from
+	// every item type, so every item type is covered.
+	_ = itemType
+	return true
 }
 
 // collectOpenAIEncryptedContentDigestsRaw 收集 input 中 lineage 覆盖类型所携
@@ -99,7 +97,7 @@ func stripOpenAIInvalidEncryptedContentItems(reqBody map[string]any, invalid map
 		if _, hit := invalid[openAIEncryptedContentDigest(encrypted)]; !hit {
 			return item, false, true
 		}
-		return sanitizeEncryptedReasoningInputItem(item)
+		return sanitizeOpenAIEncryptedContentInputItem(item)
 	}
 	switch input := inputValue.(type) {
 	case []any:
@@ -217,7 +215,7 @@ func stripOpenAIInvalidEncryptedContentFromReplayItems(items []json.RawMessage, 
 			next = append(next, item)
 			continue
 		}
-		nextItem, changed, keep := sanitizeEncryptedReasoningInputItem(decoded)
+		nextItem, changed, keep := sanitizeOpenAIEncryptedContentInputItem(decoded)
 		if !changed {
 			next = append(next, item)
 			continue
