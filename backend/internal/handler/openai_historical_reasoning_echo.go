@@ -2,11 +2,9 @@ package handler
 
 import (
 	"bytes"
-	"strconv"
 	"strings"
 
 	"github.com/tidwall/gjson"
-	"github.com/tidwall/sjson"
 )
 
 // historicalReasoningEchoPrefix is the text some upstream relays substitute for
@@ -35,22 +33,7 @@ func stripHistoricalReasoningEcho(body []byte) ([]byte, int) {
 			drop = append(drop, i)
 		}
 	}
-	// Never leave an empty input behind; that would turn a cleanup into a hard failure.
-	if len(drop) == 0 || len(drop) == len(items) {
-		return body, 0
-	}
-	out := body
-	for i := len(drop) - 1; i >= 0; i-- {
-		next, err := sjson.DeleteBytes(out, "input."+strconv.Itoa(drop[i]))
-		if err != nil {
-			return body, 0
-		}
-		out = next
-	}
-	if !gjson.ValidBytes(out) {
-		return body, 0
-	}
-	return out, len(drop)
+	return deleteResponsesInputItems(body, len(items), drop)
 }
 
 func isHistoricalReasoningEchoMessage(item gjson.Result) bool {

@@ -534,6 +534,11 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 		ingressBodyChanged = true
 		reqLog.Info("openai.historical_reasoning_echo_stripped", zap.Int("removed", removed))
 	}
+	if cleanedBody, removed := stripBlankAssistantMessages(body); removed > 0 {
+		body = cleanedBody
+		ingressBodyChanged = true
+		reqLog.Info("openai.blank_assistant_messages_stripped", zap.Int("removed", removed))
+	}
 	if normalizedBody, changed := normalizeCodexUntrustedContext(body); changed {
 		body = normalizedBody
 		ingressBodyChanged = true
