@@ -206,6 +206,8 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 	if s.cfg != nil && s.cfg.Gateway.StreamKeepaliveInterval > 0 {
 		keepaliveInterval = time.Duration(s.cfg.Gateway.StreamKeepaliveInterval) * time.Second
 	}
+	// Codex 下游用 data 事件心跳，注释行不会重置它的空闲计时（见 openAIDownstreamKeepaliveFrame）。
+	keepaliveFrame := openAIDownstreamKeepaliveFrame(c, openAISSECommentKeepaliveFrame)
 	// 下游 keepalive 仅用于防止代理空闲断开
 	var keepaliveTicker *time.Ticker
 	if keepaliveInterval > 0 {
@@ -570,6 +572,16 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 			}
 			if codexFailureTerminal && sawBareError && !sawResponseFailed && eventType != "response.failed" {
 				suppressCurrentEvent = true
+			}
+			// Relay-fabricated "agent task unavailable" answer (see
+			// openai_agent_message_unavailable.go): stop before it reaches the client
+			// so Forward can rewrite the unreadable agent messages and replay.
+			if !openAIStreamClientOutputStarted(c, clientOutputStarted) {
+				if agentErr := newOpenAIAgentTaskUnavailableSignal(eventType, dataBytes); agentErr != nil {
+					sawFailedEvent = true
+					streamEarlyErr = agentErr
+					return
+				}
 			}
 			observer.ObserveOpenAI(dataBytes, eventType)
 			// 初始上游 data 的 type 只解析一次：原始值保持终止事件的精确匹配，规范化值供后续分支复用。
@@ -1104,7 +1116,7 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 			if stageFirstOutput {
 				// Bypass attempt-local buffered frames. The stable SSE headers may be
 				// committed here, but account headers remain private until semantic output.
-				n, err := w.Write([]byte(":\n\n"))
+				n, err := w.Write([]byte(keepaliveFrame))
 				recordOpenAIStreamKeepaliveBytes(c, n)
 				if err != nil {
 					clientDisconnected = true
@@ -1115,7 +1127,7 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 				lastDownstreamWriteAt = time.Now()
 				continue
 			}
-			if _, err := writePendingString(":\n\n"); err != nil {
+			if _, err := writePendingString(keepaliveFrame); err != nil {
 				clientDisconnected = true
 				logger.LegacyPrintf("service.openai_gateway", "Client disconnected during streaming, continuing to drain upstream for billing")
 				continue

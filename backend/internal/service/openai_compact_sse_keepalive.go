@@ -61,6 +61,9 @@ type openAICompactSSEKeepalive struct {
 	// OpenAICompactKeepaliveAdjustedWrittenSize。
 	accounting *openAICompactSSEKeepaliveAccounting
 	stop       chan struct{}
+	// frame 是每拍写出的字节：Codex 客户端用 data 事件（注释行不会重置 Codex
+	// 的空闲计时，见 openAIDownstreamKeepaliveFrame），其他客户端保持注释行。
+	frame string
 }
 
 // StartOpenAICompactSSEKeepalive 为已标记 body-signal 客户端流式的 compact
@@ -91,6 +94,7 @@ func startOpenAISSEKeepalive(c *gin.Context, interval time.Duration) func() {
 		writer:     originalWriter,
 		accounting: openAICompactSSEKeepaliveAccountingFor(c),
 		stop:       make(chan struct{}),
+		frame:      openAIDownstreamKeepaliveFrame(c, ": keepalive\n\n"),
 	}
 	c.Set(openAICompactSSEKeepaliveKey, k)
 	wrappedWriter := &openAICompactKeepaliveWriter{ResponseWriter: originalWriter, k: k}
@@ -144,7 +148,11 @@ func (k *openAICompactSSEKeepalive) beat() bool {
 		k.writer.WriteHeader(http.StatusOK)
 		k.started = true
 	}
-	n, err := k.writer.Write([]byte(": keepalive\n\n"))
+	frame := k.frame
+	if frame == "" {
+		frame = ": keepalive\n\n"
+	}
+	n, err := k.writer.Write([]byte(frame))
 	k.accounting.add(n)
 	if err != nil {
 		k.stopped = true

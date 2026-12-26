@@ -1152,6 +1152,7 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 	httpInvalidEncryptedContentRetryTried := false
 	compactModelFallbackRetried := false
 	agentTaskRecoveryTried := false
+	agentMessageUnavailableRetryTried := false
 	// #8933: the whole request gets at most one extra attempt after an upstream
 	// connection reset that happened before any byte reached the client. The
 	// retry stays on the same account and is invisible to failover accounting.
@@ -1378,6 +1379,42 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 					}
 					logger.LegacyPrintf("service.openai_gateway", "[OpenAI] Retrying once on the same account after upstream stream connection reset before any client output (account: %s): %v", account.Name, err)
 					continue
+				}
+				if signal, ok := asOpenAIAgentTaskUnavailableSignal(err); ok {
+					if resp.Body != nil {
+						_ = resp.Body.Close()
+					}
+					if !agentMessageUnavailableRetryTried {
+						decoded, decodeErr := ensureReqBody()
+						if decodeErr != nil {
+							return nil, decodeErr
+						}
+						if replaced := replaceOpenAIEncryptedAgentMessageParts(decoded); replaced > 0 {
+							body, err = marshalOpenAIUpstreamJSON(decoded)
+							if err != nil {
+								return nil, fmt.Errorf("serialize agent_task_unavailable retry body: %w", err)
+							}
+							requestView = newOpenAIRequestView(body)
+							agentMessageUnavailableRetryTried = true
+							rejectedFieldRetryState.remember(body)
+							logger.LegacyPrintf("service.openai_gateway", "[OpenAI] Retrying once after relay agent_task_unavailable, replaced %d unreadable agent message part(s) (account: %s)", replaced, account.Name)
+							continue
+						}
+					}
+					// Nothing left to rewrite (or the rewrite was already tried): the
+					// fabricated answer never reached the client, so fail over instead.
+					appendOpsUpstreamError(c, OpsUpstreamErrorEvent{
+						ProxyID:            opsUpstreamProxyID(account),
+						ProxyName:          opsUpstreamProxyName(account),
+						Platform:           account.Platform,
+						AccountID:          account.ID,
+						AccountName:        account.Name,
+						UpstreamStatusCode: http.StatusBadGateway,
+						UpstreamRequestID:  resp.Header.Get("x-request-id"),
+						Kind:               "failover",
+						Message:            signal.message,
+					})
+					return nil, s.newOpenAIAccountFailoverError(account, http.StatusBadGateway, resp.Header, signal.payload, signal.message, false, false)
 				}
 				if signal, ok := asOpenAICompactFallbackSignal(err); ok {
 					if retryBody, fallbackModel, retry := s.prepareOpenAICompactFallbackRetry(
